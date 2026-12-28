@@ -1,0 +1,6 @@
+{
+  "name": "As Cavernas Perdidas",
+  "description": "RPG de ação e plataforma em pixel art com 10 fases, vilões únicos, escudo e poderes elementais.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
