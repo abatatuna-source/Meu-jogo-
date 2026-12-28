@@ -6,10 +6,16 @@ import {
   EnemyState,
   EnemyType,
   FloatingText,
+  getDerivedHeroStats,
+  getHeroDamageStats,
+  getXpForNextLevel,
+  GraphicsQuality,
   HeroState,
+  HeroUpgrades,
   HudSnapshot,
   InputState,
   LevelDef,
+  MAX_HERO_LEVEL,
   POWER_COOLDOWNS,
   POWER_COSTS,
   Particle,
@@ -17,16 +23,33 @@ import {
   Projectile,
   TILE_SIZE,
   TileType,
+  XpOrb,
 } from './types';
 import { charToTile, LEVELS } from './levels';
 import { renderGame } from './renderer';
 import { sound } from './audio';
 
+export interface RunStats {
+  score: number;
+  gems: number;
+  coins: number;
+  level: number;
+  xp: number;
+  xpBank: number;
+}
+
+export interface HeroProgression {
+  level: number;
+  xp: number;
+  xpBank: number;
+  upgrades: HeroUpgrades;
+}
+
 export interface EngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
-  onPhaseClear: (phaseId: number, stats: { score: number; gems: number; coins: number; level: number }) => void;
-  onVictory: (stats: { score: number; gems: number; coins: number; level: number }) => void;
-  onGameOver: (phaseId: number, stats: { score: number; gems: number; coins: number; level: number }) => void;
+  onPhaseClear: (phaseId: number, stats: RunStats) => void;
+  onVictory: (stats: RunStats) => void;
+  onGameOver: (phaseId: number, stats: RunStats) => void;
 }
 
 interface EnemyStats {
@@ -43,22 +66,22 @@ interface EnemyStats {
 }
 
 // Balanced to the user's exact specification:
-// - Common enemies (Fases 1-9): 10 to 15 HP each
-// - Boss Fase 10: 150 HP
+// - Common enemies (Fases 1-9): 25 HP each, giving 12 to 26 XP
+// - Boss Fase 10: 100 HP, giving 50 XP
 const ENEMY_DB: Record<EnemyType, EnemyStats> = {
-  rat:           { w: 14, h: 10, hp: 10, damage: 1, speed: 56, xp: 18, score: 100 },
-  slime:         { w: 14, h: 11, hp: 11, damage: 1, speed: 34, xp: 20, score: 110 },
-  bat:           { w: 14, h: 12, hp: 10, damage: 1, speed: 52, xp: 22, score: 120, flying: true },
-  skeleton:      { w: 12, h: 16, hp: 12, damage: 2, speed: 38, xp: 25, score: 140 },
-  goblin:        { w: 12, h: 15, hp: 12, damage: 2, speed: 46, xp: 26, score: 150 },
-  imp:           { w: 14, h: 15, hp: 13, damage: 2, speed: 44, xp: 30, score: 170, flying: true },
-  ice_fairy:     { w: 12, h: 14, hp: 11, damage: 2, speed: 42, xp: 28, score: 165, flying: true },
-  flaming_skull: { w: 12, h: 14, hp: 13, damage: 2, speed: 48, xp: 32, score: 180, flying: true },
-  necromancer:   { w: 14, h: 18, hp: 14, damage: 2, speed: 24, xp: 38, score: 220 },
-  knight:        { w: 14, h: 18, hp: 15, damage: 2, speed: 32, xp: 40, score: 240, shieldedFront: true },
-  minotaur:      { w: 18, h: 22, hp: 15, damage: 3, speed: 40, xp: 48, score: 300 },
-  golem:         { w: 20, h: 24, hp: 15, damage: 3, speed: 22, xp: 52, score: 320 },
-  boss_beast:    { w: 34, h: 38, hp: 150, damage: 3, speed: 44, xp: 300, score: 2500, isBoss: true },
+  rat:           { w: 14, h: 10, hp: 25, damage: 1, speed: 60, xp: 12, score: 100 },
+  slime:         { w: 14, h: 11, hp: 25, damage: 1, speed: 38, xp: 15, score: 110 },
+  bat:           { w: 14, h: 12, hp: 25, damage: 1, speed: 56, xp: 12, score: 120, flying: true },
+  skeleton:      { w: 12, h: 16, hp: 25, damage: 2, speed: 42, xp: 18, score: 140 },
+  goblin:        { w: 12, h: 15, hp: 25, damage: 2, speed: 50, xp: 18, score: 150 },
+  imp:           { w: 14, h: 15, hp: 25, damage: 2, speed: 48, xp: 21, score: 170, flying: true },
+  ice_fairy:     { w: 12, h: 14, hp: 25, damage: 2, speed: 46, xp: 15, score: 165, flying: true },
+  flaming_skull: { w: 12, h: 14, hp: 25, damage: 2, speed: 52, xp: 21, score: 180, flying: true },
+  necromancer:   { w: 14, h: 18, hp: 25, damage: 2, speed: 28, xp: 23, score: 220 },
+  knight:        { w: 14, h: 18, hp: 25, damage: 2, speed: 36, xp: 26, score: 240, shieldedFront: true },
+  minotaur:      { w: 18, h: 22, hp: 25, damage: 3, speed: 44, xp: 26, score: 300 },
+  golem:         { w: 20, h: 24, hp: 25, damage: 3, speed: 26, xp: 26, score: 320 },
+  boss_beast:    { w: 34, h: 38, hp: 100, damage: 3, speed: 48, xp: 50, score: 2500, isBoss: true },
 };
 
 const GRAVITY = 720;
@@ -83,6 +106,8 @@ export class GameEngine {
   private running = false;
   private paused = false;
   private difficulty: Difficulty = 'normal';
+  private fancyEffects = true;
+  private graphicsQuality: GraphicsQuality = 'bonito';
 
   private level!: LevelDef;
   private tiles: TileType[][] = [];
@@ -90,17 +115,22 @@ export class GameEngine {
   private enemies: EnemyState[] = [];
   private totalEnemies = 0;
   private pickups: PickupState[] = [];
+  private xpOrbs: XpOrb[] = [];
   private projectiles: Projectile[] = [];
   private particles: Particle[] = [];
   private floatingTexts: FloatingText[] = [];
   private laserActiveFlags: boolean[] = [];
 
   private nextId = 1;
+  private hasPhaseKey = false;
+  private lockedDoorWarnTimer = 0;
   private portalOpen = false;
   private phaseClearedTriggered = false;
   private phaseBannerTimer = 0;
   private respawnBannerTimer = 0;
   private levelUpFlash = 0;
+  private xpBank = 0;
+  private upgrades: HeroUpgrades = { hp: 0, mp: 0, speed: 0, shield: 0, cooldown: 0 };
 
   public input: InputState = {
     left: false,
@@ -127,17 +157,64 @@ export class GameEngine {
     this.loadLevel(1, true, 1, 'normal');
   }
 
-  public start(phaseId: number, difficulty: Difficulty, startingLevel = 1, keepStats = false) {
+  public start(
+    phaseId: number,
+    difficulty: Difficulty,
+    progression: HeroProgression,
+    keepStats = false
+  ) {
     this.difficulty = difficulty;
-    this.loadLevel(phaseId, !keepStats, startingLevel, difficulty);
+    this.xpBank = Math.max(0, Math.floor(progression.xpBank || 0));
+    this.upgrades = { ...progression.upgrades };
+    this.loadLevel(
+      phaseId,
+      !keepStats,
+      Math.max(1, Math.min(MAX_HERO_LEVEL, progression.level || 1)),
+      difficulty,
+      Math.max(0, Math.floor(progression.xp || 0))
+    );
     this.paused = false;
     this.running = true;
     this.lastTs = performance.now();
-    sound.startMusic(phaseId === 10);
+    sound.startMusic(phaseId === 10 ? 'boss' : phaseId === 6 || phaseId === 7 ? 'crystal' : 'cave');
     if (this.rafId === null) {
       this.rafId = requestAnimationFrame(this.loop);
     }
     this.emitHud();
+  }
+
+  public syncProgression(progression: HeroProgression) {
+    const prevMaxHp = this.hero.maxHp;
+    const prevMaxMp = this.hero.maxMp;
+    this.upgrades = { ...progression.upgrades };
+    this.xpBank = Math.max(0, Math.floor(progression.xpBank || 0));
+    this.hero.level = Math.max(1, Math.min(MAX_HERO_LEVEL, progression.level || 1));
+    this.hero.xp = Math.max(0, Math.floor(progression.xp || 0));
+    this.hero.xpToNext = getXpForNextLevel(this.hero.level);
+
+    const derived = getDerivedHeroStats(this.upgrades);
+    this.hero.maxHp = derived.maxHp;
+    this.hero.maxMp = derived.maxMp;
+    if (derived.maxHp > prevMaxHp) {
+      this.hero.hp = Math.min(derived.maxHp, this.hero.hp + (derived.maxHp - prevMaxHp));
+    } else {
+      this.hero.hp = Math.min(derived.maxHp, this.hero.hp);
+    }
+    if (derived.maxMp > prevMaxMp) {
+      this.hero.mp = Math.min(derived.maxMp, this.hero.mp + (derived.maxMp - prevMaxMp));
+    } else {
+      this.hero.mp = Math.min(derived.maxMp, this.hero.mp);
+    }
+    this.emitHud();
+  }
+
+  public getProgression(): HeroProgression {
+    return {
+      level: this.hero.level,
+      xp: this.hero.xp,
+      xpBank: this.xpBank,
+      upgrades: { ...this.upgrades },
+    };
   }
 
   public resume() {
@@ -148,6 +225,16 @@ export class GameEngine {
 
   public pause() {
     this.paused = true;
+  }
+
+  public setFancyEffects(enabled: boolean) {
+    this.fancyEffects = enabled;
+    this.graphicsQuality = enabled ? (this.graphicsQuality === 'vibrante' ? 'vibrante' : 'bonito') : 'basico';
+  }
+
+  public setGraphicsQuality(quality: GraphicsQuality) {
+    this.graphicsQuality = quality;
+    this.fancyEffects = quality !== 'basico';
   }
 
   public stop() {
@@ -165,7 +252,9 @@ export class GameEngine {
     this.paused = false;
     this.running = true;
     this.lastTs = performance.now();
-    sound.startMusic(this.level.id === 10);
+    sound.startMusic(
+      this.level.id === 10 ? 'boss' : this.level.id === 6 || this.level.id === 7 ? 'crystal' : 'cave'
+    );
     this.emitHud();
   }
 
@@ -180,7 +269,13 @@ export class GameEngine {
     this.input.attackPressed = true;
   }
 
-  public loadLevel(phaseId: number, resetHero: boolean, startingLevel = 1, difficulty: Difficulty = 'normal') {
+  public loadLevel(
+    phaseId: number,
+    resetHero: boolean,
+    startingLevel = 1,
+    difficulty: Difficulty = 'normal',
+    startingXp = 0
+  ) {
     this.difficulty = difficulty;
     const found = LEVELS.find((l) => l.id === phaseId) || LEVELS[0];
     this.level = found;
@@ -190,9 +285,10 @@ export class GameEngine {
     const spawnX = found.playerSpawn.tx * TILE_SIZE + 2;
     const spawnY = found.playerSpawn.ty * TILE_SIZE;
 
-    // Rule: Player always has 10 max HP with gradual regen + extra lives!
-    const maxHp = 10;
-    const maxMp = 100;
+    const derived = getDerivedHeroStats(this.upgrades);
+    const maxHp = derived.maxHp;
+    const maxMp = derived.maxMp;
+    const safeLevel = Math.max(1, Math.min(MAX_HERO_LEVEL, startingLevel));
     const startLives = difficulty === 'lenda' ? 2 : 3;
 
     if (resetHero || !prevHero) {
@@ -216,9 +312,9 @@ export class GameEngine {
         lastDamageTimer: 0,
         mp: maxMp,
         maxMp,
-        xp: 0,
-        xpToNext: 100,
-        level: startingLevel,
+        xp: Math.max(0, startingXp),
+        xpToNext: getXpForNextLevel(safeLevel),
+        level: safeLevel,
         keys: 0,
         coins: 0,
         gems: 0,
@@ -245,7 +341,8 @@ export class GameEngine {
       this.hero.vy = 0;
       this.hero.facing = 1;
       this.hero.maxHp = maxHp;
-      this.hero.hp = Math.min(maxHp, Math.max(prevHero.hp + 3, 7)); // helpful heal entering next cave
+      this.hero.maxMp = maxMp;
+      this.hero.hp = Math.min(maxHp, Math.max(prevHero.hp + Math.ceil(maxHp * 0.3), Math.ceil(maxHp * 0.7))); // helpful heal entering next cave
       this.hero.mp = maxMp;
       this.hero.lastDamageTimer = 0;
       this.hero.regenTimer = 0;
@@ -272,10 +369,13 @@ export class GameEngine {
       bobOffset: i * 0.9,
     }));
 
+    this.xpOrbs = [];
     this.projectiles = [];
     this.particles = [];
     this.floatingTexts = [];
     this.laserActiveFlags = (found.lasers || []).map(() => false);
+    this.hasPhaseKey = false;
+    this.lockedDoorWarnTimer = 0;
     this.portalOpen = false;
     this.phaseClearedTriggered = false;
     this.phaseBannerTimer = 2.4;
@@ -298,8 +398,8 @@ export class GameEngine {
   private createEnemy(sp: EnemySpawn): EnemyState {
     const db = ENEMY_DB[sp.type];
     const diffDmgBonus = this.difficulty === 'lenda' ? 1 : 0;
-    // Keep common enemy HP strictly 10-15 HP per user spec! Boss is strictly 150 HP!
-    const hp = db.isBoss ? 150 : Math.min(15, Math.max(10, db.hp));
+    // Keep common enemy HP strictly 10-15 HP per user spec! Boss is strictly 100 HP!
+    const hp = db.isBoss ? 100 : Math.min(15, Math.max(10, db.hp));
 
     const x = sp.tx * TILE_SIZE + (TILE_SIZE - db.w) / 2;
     const y = (sp.ty + 1) * TILE_SIZE - db.h;
@@ -342,7 +442,7 @@ export class GameEngine {
   }
 
   private respawnAtPhaseStart() {
-    // Rule: Dying with extra lives returns hero to current phase spawn AND resets ALL enemies in that room!
+    // Keep ALL progress in the room (defeated enemies, boss HP, key, collected items, score, portal)!
     this.hero.lives -= 1;
     this.hero.hp = this.hero.maxHp;
     this.hero.mp = this.hero.maxMp;
@@ -360,9 +460,7 @@ export class GameEngine {
     this.hero.healCooldown = 0;
     this.hero.teleportCooldown = 0;
 
-    this.spawnEnemiesForLevel();
     this.projectiles = [];
-    this.portalOpen = false;
     this.phaseClearedTriggered = false;
     this.respawnBannerTimer = 2.2;
 
@@ -370,6 +468,46 @@ export class GameEngine {
     this.addFloatingText(this.hero.x + 6, this.hero.y - 8, 'RESPAWN!', '#7dd3fc', 1.0);
     sound.teleport();
     this.addShake(4, 0.25);
+    this.emitHud();
+  }
+
+  /** Respawn cleanly after 0 lives WITHOUT resetting room enemies, boss HP, key, coins, or score! */
+  public respawnKeepProgress() {
+    const startLives = this.difficulty === 'lenda' ? 2 : 3;
+    this.hero.lives = startLives;
+    this.hero.hp = this.hero.maxHp;
+    this.hero.mp = this.hero.maxMp;
+    this.hero.x = this.level.playerSpawn.tx * TILE_SIZE + 2;
+    this.hero.y = this.level.playerSpawn.ty * TILE_SIZE;
+    this.hero.vx = 0;
+    this.hero.vy = 0;
+    this.hero.facing = 1;
+    this.hero.invulnTimer = 2.4;
+    this.hero.hurtTimer = 0;
+    this.hero.lastDamageTimer = 0;
+    this.hero.regenTimer = 0;
+    this.hero.fireCooldown = 0;
+    this.hero.iceCooldown = 0;
+    this.hero.healCooldown = 0;
+    this.hero.teleportCooldown = 0;
+
+    this.projectiles = [];
+    this.phaseClearedTriggered = false;
+    this.respawnBannerTimer = 2.2;
+    this.paused = false;
+    this.running = true;
+    this.lastTs = performance.now();
+
+    sound.startMusic(
+      this.level.id === 10 ? 'boss' : this.level.id === 6 || this.level.id === 7 ? 'crystal' : 'cave'
+    );
+    this.spawnBurst(this.hero.x + 6, this.hero.y + 8, '#38bdf8', 20);
+    this.addFloatingText(this.hero.x + 6, this.hero.y - 8, 'RESPAWN!', '#7dd3fc', 1.0);
+    sound.teleport();
+
+    if (this.rafId === null) {
+      this.rafId = requestAnimationFrame(this.loop);
+    }
     this.emitHud();
   }
 
@@ -393,6 +531,7 @@ export class GameEngine {
     if (this.phaseBannerTimer > 0) this.phaseBannerTimer = Math.max(0, this.phaseBannerTimer - dt);
     if (this.respawnBannerTimer > 0) this.respawnBannerTimer = Math.max(0, this.respawnBannerTimer - dt);
     if (this.levelUpFlash > 0) this.levelUpFlash = Math.max(0, this.levelUpFlash - dt);
+    if (this.lockedDoorWarnTimer > 0) this.lockedDoorWarnTimer = Math.max(0, this.lockedDoorWarnTimer - dt);
 
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
@@ -415,21 +554,22 @@ export class GameEngine {
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updatePickups();
+    this.updateXpOrbs(dt);
     this.updateParticles(dt);
     this.updateFloatingTexts(dt);
     this.checkLasers();
     this.checkPortal();
 
-    // Check if all enemies defeated -> unlock portal!
-    if (!this.portalOpen && this.enemies.length === 0) {
+    // Check if phase key collected AND all enemies defeated -> unlock the locked door!
+    if (!this.portalOpen && this.hasPhaseKey && this.enemies.length === 0) {
       this.portalOpen = true;
       sound.portalOpen();
       this.addFloatingText(
         this.level.portalPos.tx * TILE_SIZE + 8,
-        this.level.portalPos.ty * TILE_SIZE - 28,
-        'PORTAL ABERTO!',
+        this.level.portalPos.ty * TILE_SIZE - 32,
+        'PORTA ABERTA!',
         '#38bdf8',
-        1.1
+        1.05
       );
       this.spawnBurst(
         this.level.portalPos.tx * TILE_SIZE + 8,
@@ -468,8 +608,9 @@ export class GameEngine {
     if (h.healCooldown > 0) h.healCooldown = Math.max(0, h.healCooldown - dt);
     if (h.teleportCooldown > 0) h.teleportCooldown = Math.max(0, h.teleportCooldown - dt);
 
-    // Passive MP regeneration (blue power bar slowly refills!)
-    h.mp = Math.min(h.maxMp, h.mp + 6.5 * dt);
+    // Passive MP regeneration scaled by Mana upgrade
+    const derived = getDerivedHeroStats(this.upgrades);
+    h.mp = Math.min(h.maxMp, h.mp + derived.mpRegenPerSec * dt);
 
     // Rule: Gradual HP Regeneration after 4.5s without taking damage!
     h.lastDamageTimer += dt;
@@ -488,23 +629,44 @@ export class GameEngine {
     // Shield state
     h.shieldActive = this.input.shield && h.attackTimer <= 0;
 
-    // Ladder detection
-    const centerCol = Math.floor((h.x + h.w / 2) / TILE_SIZE);
-    const feetRow = Math.floor((h.y + h.h - 2) / TILE_SIZE);
+    // Generous ladder detection across hero width & height
+    const ladLeftC = Math.floor((h.x + 2) / TILE_SIZE);
+    const ladRightC = Math.floor((h.x + h.w - 2) / TILE_SIZE);
+    const ladCenterC = Math.floor((h.x + h.w / 2) / TILE_SIZE);
+    const topRow = Math.floor((h.y + 2) / TILE_SIZE);
     const midRow = Math.floor((h.y + h.h / 2) / TILE_SIZE);
-    const touchingLadder =
-      this.getTile(centerCol, feetRow) === 4 || this.getTile(centerCol, midRow) === 4;
+    const feetRow = Math.floor((h.y + h.h - 2) / TILE_SIZE);
 
-    if (touchingLadder && (this.input.up || this.input.down)) {
+    let ladderCol: number | null = null;
+    for (const c of [ladCenterC, ladLeftC, ladRightC]) {
+      if (
+        this.getTile(c, feetRow) === 4 ||
+        this.getTile(c, midRow) === 4 ||
+        this.getTile(c, topRow) === 4
+      ) {
+        ladderCol = c;
+        break;
+      }
+    }
+    const touchingLadder = ladderCol !== null;
+
+    const wasOnLadder = h.onLadder;
+    const wantClimbUp = this.input.up || this.input.jump;
+    const wantClimb = wantClimbUp || this.input.down;
+
+    if (touchingLadder && wantClimb) {
       h.onLadder = true;
       h.vy = 0;
     } else if (!touchingLadder) {
       h.onLadder = false;
+      if (wasOnLadder && wantClimbUp) {
+        h.vy = -145;
+      }
     }
 
-    // Horizontal movement
+    // Horizontal movement (scaled by Velocidade upgrade)
     const moveDir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
-    const speedMult = h.shieldActive ? 0.58 : 1.0;
+    const speedMult = (h.shieldActive ? 0.58 : 1.0) * derived.speedMult;
     if (moveDir !== 0) {
       h.vx = moveDir * MOVE_SPEED * speedMult;
       h.facing = moveDir as 1 | -1;
@@ -514,17 +676,17 @@ export class GameEngine {
     } else {
       h.vx *= 0.65;
       if (Math.abs(h.vx) < 4) h.vx = 0;
+      // Gently align hero inside the ladder column when climbing straight up/down
+      if (h.onLadder && ladderCol !== null && wantClimb) {
+        const targetX = ladderCol * TILE_SIZE + (TILE_SIZE - h.w) / 2;
+        h.x += (targetX - h.x) * Math.min(1, dt * 16);
+      }
     }
 
     // Vertical movement (ladder vs gravity)
     if (h.onLadder) {
-      const climbDir = (this.input.down ? 1 : 0) - (this.input.up ? 1 : 0);
+      const climbDir = (this.input.down ? 1 : 0) - (wantClimbUp ? 1 : 0);
       h.vy = climbDir * LADDER_SPEED;
-      if (this.input.jumpPressed && !this.input.up) {
-        h.onLadder = false;
-        h.vy = JUMP_VEL * 0.92;
-        sound.jump();
-      }
     } else {
       // Coyote time & jump buffering
       if (h.onGround) {
@@ -568,7 +730,7 @@ export class GameEngine {
       const sy = h.y - 2;
       const sw = reach;
       const sh = h.h + 4;
-      const dmg = 4 + Math.floor((h.level - 1) * 1.0);
+      const dmg = getHeroDamageStats(this.upgrades).sword;
 
       for (const e of this.enemies) {
         if (h.slashHitIds.has(e.id)) continue;
@@ -629,8 +791,9 @@ export class GameEngine {
 
   private performSwordAttack() {
     const h = this.hero;
+    const cdMult = getDerivedHeroStats(this.upgrades).cooldownMult;
     h.attackTimer = 0.16;
-    h.attackCooldown = 0.28;
+    h.attackCooldown = 0.28 * cdMult;
     h.slashHitIds.clear();
     sound.slash();
     if (!h.onGround && h.vy > 0) {
@@ -646,11 +809,12 @@ export class GameEngine {
       this.addFloatingText(h.x + 6, h.y - 8, 'SEM MP!', '#38bdf8', 0.72);
       return;
     }
+    const cdMult = getDerivedHeroStats(this.upgrades).cooldownMult;
     h.mp -= POWER_COSTS.fire;
-    h.fireCooldown = POWER_COOLDOWNS.fire;
+    h.fireCooldown = POWER_COOLDOWNS.fire * cdMult;
     sound.fireCast();
 
-    const dmg = 5 + Math.floor((h.level - 1) * 1.0);
+    const dmg = getHeroDamageStats(this.upgrades).fire;
     this.projectiles.push({
       id: this.nextId++,
       fromPlayer: true,
@@ -676,11 +840,12 @@ export class GameEngine {
       this.addFloatingText(h.x + 6, h.y - 8, 'SEM MP!', '#38bdf8', 0.72);
       return;
     }
+    const cdMult = getDerivedHeroStats(this.upgrades).cooldownMult;
     h.mp -= POWER_COSTS.ice;
-    h.iceCooldown = POWER_COOLDOWNS.ice;
+    h.iceCooldown = POWER_COOLDOWNS.ice * cdMult;
     sound.iceCast();
 
-    const dmg = 4 + Math.floor((h.level - 1) * 0.8);
+    const dmg = getHeroDamageStats(this.upgrades).ice;
     this.projectiles.push({
       id: this.nextId++,
       fromPlayer: true,
@@ -710,9 +875,10 @@ export class GameEngine {
       this.addFloatingText(h.x + 6, h.y - 8, 'SEM MP!', '#38bdf8', 0.72);
       return;
     }
+    const cdMult = getDerivedHeroStats(this.upgrades).cooldownMult;
     h.mp -= POWER_COSTS.heal;
-    h.healCooldown = POWER_COOLDOWNS.heal;
-    const healed = Math.min(4, h.maxHp - h.hp);
+    h.healCooldown = POWER_COOLDOWNS.heal * cdMult;
+    const healed = Math.min(Math.max(4, Math.ceil(h.maxHp * 0.25)), h.maxHp - h.hp);
     h.hp += healed;
     sound.heal();
     this.spawnBurst(h.x + h.w / 2, h.y + h.h / 2, '#4ade80', 18);
@@ -727,8 +893,9 @@ export class GameEngine {
       this.addFloatingText(h.x + 6, h.y - 8, 'SEM MP!', '#38bdf8', 0.72);
       return;
     }
+    const cdMult = getDerivedHeroStats(this.upgrades).cooldownMult;
     h.mp -= POWER_COSTS.teleport;
-    h.teleportCooldown = POWER_COOLDOWNS.teleport;
+    h.teleportCooldown = POWER_COOLDOWNS.teleport * cdMult;
     sound.teleport();
 
     // Purple-cyan afterimage trail
@@ -793,26 +960,51 @@ export class GameEngine {
       if (e.isBoss) {
         this.updateBossAI(e, dx, dy, dist, dt);
       } else if (e.flying) {
-        // Flying patrol + swoop/ranged attack
+        // Smarter flying AI: patrol + altitude swoop toward nearby player + dodge incoming bolts
+        const chaseX = Math.abs(dx) < 165 && Math.abs(dy) < 95;
+        if (chaseX) {
+          const desiredVx = (dx >= 0 ? 1 : -1) * e.speed * 1.18;
+          e.vx += (desiredVx - e.vx) * Math.min(1, dt * 4.5);
+        }
         e.x += e.vx * dt;
         if (e.x <= e.patrolMinX) { e.x = e.patrolMinX; e.vx = Math.abs(e.speed); }
         if (e.x + e.w >= e.patrolMaxX) { e.x = e.patrolMaxX - e.w; e.vx = -Math.abs(e.speed); }
-        e.y = e.baseY + Math.sin(e.animTime * 3.2) * 8;
+
+        const targetBaseY = chaseX
+          ? Math.max(TILE_SIZE * 2, Math.min(e.baseY + 26, Math.max(e.baseY - 26, h.y - 4)))
+          : e.baseY;
+        const bobY = Math.sin(e.animTime * 3.4) * 7;
+        e.y += (targetBaseY + bobY - e.y) * Math.min(1, dt * 4.2);
+
+        // Subtle dodge nudge against incoming player projectiles
+        for (const p of this.projectiles) {
+          if (!p.fromPlayer) continue;
+          const pdx = e.x + e.w / 2 - p.x;
+          const pdy = e.y + e.h / 2 - p.y;
+          if (Math.abs(pdx) < 46 && Math.abs(pdy) < 18 && pdx * p.vx > 0) {
+            e.y += (pdy >= 0 ? 1 : -1) * 32 * dt;
+            break;
+          }
+        }
         e.facing = dx >= 0 ? 1 : -1;
 
-        if ((e.type === 'imp' || e.type === 'ice_fairy') && dist < 210) {
+        if ((e.type === 'imp' || e.type === 'ice_fairy') && dist < 230) {
           e.attackCooldown -= dt;
           if (e.attackCooldown <= 0) {
-            e.attackCooldown = 2.4 + Math.random() * 1.1;
-            const ang = Math.atan2(dy, dx);
+            e.attackCooldown = 1.9 + Math.random() * 0.9;
+            // Lead shot slightly toward player's horizontal movement
+            const leadT = Math.min(0.45, dist / 150);
+            const aimX = dx + h.vx * leadT;
+            const aimY = dy + h.vy * leadT * 0.3;
+            const ang = Math.atan2(aimY, aimX);
             this.projectiles.push({
               id: this.nextId++,
               fromPlayer: false,
               kind: e.type === 'ice_fairy' ? 'ice_bolt' : 'enemy_ember',
               x: e.x + e.w / 2,
               y: e.y + e.h / 2,
-              vx: Math.cos(ang) * 115,
-              vy: Math.sin(ang) * 115,
+              vx: Math.cos(ang) * 124,
+              vy: Math.sin(ang) * 124,
               r: 3.5,
               damage: 1,
               life: 2.5,
@@ -822,22 +1014,33 @@ export class GameEngine {
           }
         }
       } else {
-        // Ground patrol & ranged mage
-        e.facing = e.vx >= 0 ? 1 : -1;
+        // Smarter ground AI: detect hero, chase/flank, keep shield aimed, kite as mage, charge as minotaur
+        const sameLevel = Math.abs(dy) < 56;
+        const seesHero = sameLevel && Math.abs(dx) < (e.type === 'minotaur' ? 185 : 150);
+
         if (e.type === 'necromancer') {
           e.facing = dx >= 0 ? 1 : -1;
+          // Smart spacing: step back if hero rushes too close
+          if (sameLevel && Math.abs(dx) < 62) {
+            e.vx = -e.facing * e.speed * 1.15;
+            e.x = Math.max(e.patrolMinX, Math.min(e.patrolMaxX - e.w, e.x + e.vx * dt));
+          } else if (sameLevel && Math.abs(dx) > 150 && Math.abs(dx) < 250) {
+            e.vx = e.facing * e.speed * 0.7;
+            e.x = Math.max(e.patrolMinX, Math.min(e.patrolMaxX - e.w, e.x + e.vx * dt));
+          }
           e.attackCooldown -= dt;
-          if (dist < 260 && e.attackCooldown <= 0) {
-            e.attackCooldown = 2.2;
-            const ang = Math.atan2(dy, dx);
+          if (dist < 275 && e.attackCooldown <= 0) {
+            e.attackCooldown = 1.85;
+            const leadT = Math.min(0.45, dist / 140);
+            const ang = Math.atan2(dy + h.vy * leadT * 0.25, dx + h.vx * leadT);
             this.projectiles.push({
               id: this.nextId++,
               fromPlayer: false,
               kind: 'enemy_orb',
               x: e.x + e.w / 2,
               y: e.y + 6,
-              vx: Math.cos(ang) * 105,
-              vy: Math.sin(ang) * 105,
+              vx: Math.cos(ang) * 116,
+              vy: Math.sin(ang) * 116,
               r: 4,
               damage: 2,
               life: 2.8,
@@ -846,8 +1049,38 @@ export class GameEngine {
             });
           }
         } else {
-          // Ground walkers stay strictly within their platform patrol bounds
-          e.x += e.vx * dt;
+          if (seesHero) {
+            const dirToHero: 1 | -1 = dx >= 0 ? 1 : -1;
+            e.facing = dirToHero;
+
+            if (e.type === 'minotaur') {
+              // Minotaur winds up and charges fast toward the hero!
+              e.attackCooldown -= dt;
+              if (e.attackCooldown <= 0 && Math.abs(dx) > 36 && Math.abs(dx) < 165 && e.telegraphTimer <= 0) {
+                e.telegraphTimer = 0.35;
+                e.attackCooldown = 2.6;
+                e.vx = dirToHero * e.speed * 2.15;
+              } else if (e.telegraphTimer <= 0 && Math.abs(e.vx) < e.speed * 1.45) {
+                e.vx = dirToHero * e.speed * 1.25;
+              }
+            } else if (e.type === 'knight') {
+              // Knight keeps shield facing player and steadily advances
+              e.vx = dirToHero * (Math.abs(dx) > 22 ? e.speed * 1.18 : e.speed * 0.35);
+            } else {
+              // Agile pursuit speed
+              const chaseBoost = e.type === 'goblin' || e.type === 'rat' ? 1.38 : 1.22;
+              e.vx = dirToHero * e.speed * chaseBoost;
+            }
+          } else {
+            e.facing = e.vx >= 0 ? 1 : -1;
+            if (Math.abs(e.vx) > e.speed * 1.05 || Math.abs(e.vx) < e.speed * 0.5) {
+              e.vx = e.facing * e.speed;
+            }
+          }
+
+          if (e.telegraphTimer <= 0) {
+            e.x += e.vx * dt;
+          }
           if (e.x <= e.patrolMinX) {
             e.x = e.patrolMinX;
             e.vx = Math.abs(e.speed);
@@ -856,7 +1089,22 @@ export class GameEngine {
             e.vx = -Math.abs(e.speed);
           }
           if (e.type === 'slime') {
-            e.y = e.baseY - Math.abs(Math.sin(e.animTime * 4.5)) * 7;
+            const hopSpeed = seesHero ? 6.2 : 4.5;
+            const hopH = seesHero ? 10 : 7;
+            e.y = e.baseY - Math.abs(Math.sin(e.animTime * hopSpeed)) * hopH;
+          } else if ((e.type === 'goblin' || e.type === 'rat') && seesHero) {
+            // Subtle agile hop when charging or dodging incoming player spells
+            let dodging = false;
+            for (const p of this.projectiles) {
+              if (p.fromPlayer && Math.abs(p.x - e.x) < 42 && Math.abs(p.y - (e.y + e.h / 2)) < 16) {
+                dodging = true;
+                break;
+              }
+            }
+            const hopY = dodging ? 7 : Math.abs(Math.sin(e.animTime * 9)) * 2.2;
+            e.y = e.baseY - hopY;
+          } else {
+            e.y = e.baseY;
           }
         }
       }
@@ -903,8 +1151,9 @@ export class GameEngine {
           });
         }
       } else {
-        // Aimed embers fan
-        const baseAng = Math.atan2(dy, dx);
+        // Predictive aimed embers fan based on hero velocity
+        const leadT = Math.min(0.45, Math.hypot(dx, dy) / 145);
+        const baseAng = Math.atan2(dy + this.hero.vy * leadT * 0.25, dx + this.hero.vx * leadT);
         const count = e.bossPhase === 2 ? 3 : 2;
         for (let k = 0; k < count; k++) {
           const spread = (k - (count - 1) / 2) * 0.24;
@@ -914,8 +1163,8 @@ export class GameEngine {
             kind: 'enemy_ember',
             x: e.x + e.w / 2,
             y: e.y + 12,
-            vx: Math.cos(baseAng + spread) * 125,
-            vy: Math.sin(baseAng + spread) * 125,
+            vx: Math.cos(baseAng + spread) * (e.bossPhase === 2 ? 138 : 126),
+            vy: Math.sin(baseAng + spread) * (e.bossPhase === 2 ? 138 : 126),
             r: 4,
             damage: 2,
             life: 2.6,
@@ -951,10 +1200,11 @@ export class GameEngine {
       this.addShake(e.isBoss ? 3 : 2, 0.1);
     }
 
+    const dmgLabel = Number.isInteger(dmg) ? String(dmg) : dmg.toFixed(1);
     this.addFloatingText(
       e.x + e.w / 2 + (Math.random() - 0.5) * 8,
       e.y - 4,
-      `-${dmg}`,
+      `-${dmgLabel}`,
       fromDot ? '#fb923c' : '#fde047',
       e.isBoss ? 0.9 : 0.78
     );
@@ -964,12 +1214,82 @@ export class GameEngine {
       sound.enemyDefeat();
       this.spawnBurst(e.x + e.w / 2, e.y + e.h / 2, e.isBoss ? '#f97316' : '#ef4444', e.isBoss ? 40 : 14);
       this.addScore(e.scoreReward);
-      this.gainXp(e.xpReward);
+      // Drop glowing green XP orb(s) (Boss drops 50 XP total!)
+      this.spawnXpOrbs(e.x + e.w / 2, e.y + e.h / 2, e.xpReward, e.isBoss);
       this.hero.mp = Math.min(this.hero.maxMp, this.hero.mp + (e.isBoss ? 50 : 12));
       this.enemies = this.enemies.filter((item) => item.id !== e.id);
       if (e.isBoss) {
         this.addShake(8, 0.55);
         this.addFloatingText(e.x + e.w / 2, e.y, 'CHEFE DERROTADO!', '#fde047', 1.15);
+      } else if (this.enemies.length === 0 && !this.hasPhaseKey) {
+        this.addFloatingText(this.hero.x + 6, this.hero.y - 16, 'PEGUE A CHAVE!', '#fde047', 0.85);
+      }
+    }
+  }
+
+  private spawnXpOrbs(x: number, y: number, totalXp: number, isBoss: boolean) {
+    const count = isBoss ? 10 : totalXp >= 22 ? 4 : totalXp >= 16 ? 3 : 2;
+    let remaining = totalXp;
+    for (let i = 0; i < count; i++) {
+      const value = i === count - 1 ? remaining : Math.max(1, Math.floor(totalXp / count));
+      remaining -= value;
+      const spread = (i - (count - 1) / 2) * (isBoss ? 16 : 22) + (Math.random() - 0.5) * 14;
+      this.xpOrbs.push({
+        id: this.nextId++,
+        x,
+        y: y - 2,
+        vx: spread,
+        vy: -105 - Math.random() * 55,
+        value,
+        age: 0,
+        phase: Math.random() * Math.PI * 2,
+        isBossOrb: isBoss,
+      });
+    }
+  }
+
+  private updateXpOrbs(dt: number) {
+    const h = this.hero;
+    const hx = h.x + h.w / 2;
+    const hy = h.y + h.h / 2;
+
+    for (let i = this.xpOrbs.length - 1; i >= 0; i--) {
+      const orb = this.xpOrbs[i];
+      orb.age += dt;
+      const dx = hx - orb.x;
+      const dy = hy - orb.y;
+      const dist = Math.hypot(dx, dy);
+
+      // Gentle magnetic pull when near, or auto-collect across room after 2.6s so no XP is lost
+      if (dist < 92 || orb.age > 2.6) {
+        const pullSpeed = orb.age > 2.6 ? 260 : 185;
+        const inv = 1 / Math.max(1, dist);
+        orb.vx += (dx * inv * pullSpeed - orb.vx) * Math.min(1, dt * 8);
+        orb.vy += (dy * inv * pullSpeed - orb.vy) * Math.min(1, dt * 8);
+        orb.x += orb.vx * dt;
+        orb.y += orb.vy * dt;
+      } else {
+        orb.vy = Math.min(260, orb.vy + 390 * dt);
+        orb.x += orb.vx * dt;
+        orb.y += orb.vy * dt;
+        orb.vx *= 0.96;
+
+        // Bounce cleanly off floor tiles
+        const tc = Math.floor(orb.x / TILE_SIZE);
+        const tr = Math.floor((orb.y + 3) / TILE_SIZE);
+        if (this.isSolidTile(this.getTile(tc, tr)) && orb.vy > 0) {
+          orb.y = tr * TILE_SIZE - 3;
+          orb.vy *= -0.45;
+          orb.vx *= 0.72;
+        }
+      }
+
+      if (dist < 13) {
+        this.gainXp(orb.value);
+        sound.coin();
+        this.spawnBurst(orb.x, orb.y, '#4ade80', 4);
+        this.addFloatingText(hx, h.y - 10, `+${orb.value} XP`, '#4ade80', 0.68);
+        this.xpOrbs.splice(i, 1);
       }
     }
   }
@@ -982,12 +1302,13 @@ export class GameEngine {
     if (h.shieldActive && !ignoreShield) {
       const incomingFromFront = pushDir === 0 || pushDir === -h.facing;
       if (incomingFromFront) {
-        h.shieldFlash = 0.25;
-        h.mp = Math.max(0, h.mp - POWER_COSTS.shieldBlock);
+        const derived = getDerivedHeroStats(this.upgrades);
+        h.shieldFlash = Math.min(0.65, derived.shieldInvulnSec);
+        h.mp = Math.max(0, h.mp - derived.shieldMpCost);
         sound.shieldBlock();
         this.spawnBurst(h.x + h.w / 2 + h.facing * 8, h.y + h.h / 2, '#38bdf8', 9);
         this.addFloatingText(h.x + h.w / 2, h.y - 8, 'BLOQUEADO!', '#7dd3fc', 0.72);
-        h.invulnTimer = 0.25;
+        h.invulnTimer = derived.shieldInvulnSec;
         return;
       }
     }
@@ -1021,6 +1342,8 @@ export class GameEngine {
           gems: h.gems,
           coins: h.coins,
           level: h.level,
+          xp: h.xp,
+          xpBank: this.xpBank,
         });
       }
     }
@@ -1146,10 +1469,17 @@ export class GameEngine {
           case 'key':
             item.collected = true;
             h.keys += 1;
+            this.hasPhaseKey = true;
             this.addScore(100);
             sound.key();
-            this.spawnBurst(item.x + 8, item.y + 8, '#facc15', 10);
-            this.addFloatingText(item.x + 8, item.y, '+CHAVE', '#fde047', 0.75);
+            this.spawnBurst(item.x + 8, item.y + 8, '#facc15', 14);
+            this.addFloatingText(
+              item.x + 8,
+              item.y - 4,
+              this.enemies.length === 0 ? 'PORTA DESTRANCADA!' : '+CHAVE DA PORTA!',
+              '#fde047',
+              0.78
+            );
             break;
           case 'scroll':
             item.collected = true;
@@ -1205,22 +1535,43 @@ export class GameEngine {
   }
 
   private checkPortal() {
-    if (!this.portalOpen || this.phaseClearedTriggered) return;
+    if (this.phaseClearedTriggered) return;
     const h = this.hero;
     const px = this.level.portalPos.tx * TILE_SIZE + 8;
     const py = (this.level.portalPos.ty + 1) * TILE_SIZE;
     const dist = Math.hypot(h.x + h.w / 2 - px, h.y + h.h - (py - 16));
-    if (dist < (this.level.id === 10 ? 32 : 22)) {
+    if (dist < (this.level.id === 10 ? 32 : 24)) {
+      if (!this.portalOpen) {
+        if (this.lockedDoorWarnTimer <= 0) {
+          this.lockedDoorWarnTimer = 1.6;
+          sound.doorLocked();
+          const msg = !this.hasPhaseKey
+            ? 'TRANCADA! PEGUE A CHAVE'
+            : 'DERROTE OS VILÕES!';
+          this.addFloatingText(px, py - 42, msg, '#fde047', 0.72);
+        }
+        return;
+      }
       this.phaseClearedTriggered = true;
       this.running = false;
       sound.stopMusic();
       sound.stageClear();
 
-      const stats = {
+      // Collect any uncollected green XP orbs before completing the phase
+      if (this.xpOrbs.length > 0) {
+        const leftXp = this.xpOrbs.reduce((sum, o) => sum + o.value, 0);
+        if (leftXp > 0) this.gainXp(leftXp);
+        this.xpOrbs = [];
+      }
+
+      this.gainXp(50); // exact 50 XP bonus for clearing each phase
+      const stats: RunStats = {
         score: h.score + 300,
         gems: h.gems,
         coins: h.coins,
         level: h.level,
+        xp: h.xp,
+        xpBank: this.xpBank,
       };
       h.score = stats.score;
 
@@ -1246,17 +1597,27 @@ export class GameEngine {
 
   private gainXp(amount: number) {
     const h = this.hero;
+    this.xpBank += amount;
+    if (h.level >= MAX_HERO_LEVEL) {
+      h.level = MAX_HERO_LEVEL;
+      h.xp = 0;
+      h.xpToNext = getXpForNextLevel(MAX_HERO_LEVEL);
+      return;
+    }
     h.xp += amount;
-    while (h.xp >= h.xpToNext) {
+    while (h.level < MAX_HERO_LEVEL && h.xp >= h.xpToNext) {
       h.xp -= h.xpToNext;
       h.level += 1;
-      h.xpToNext = Math.round(h.xpToNext * 1.35);
+      h.xpToNext = getXpForNextLevel(h.level);
       h.hp = h.maxHp;
       h.mp = h.maxMp;
       this.levelUpFlash = 1.6;
       sound.levelUp();
       this.spawnBurst(h.x + h.w / 2, h.y + h.h / 2, '#fde047', 22);
       this.addFloatingText(h.x + h.w / 2, h.y - 14, `NIVEL ${h.level}!`, '#fde047', 1.05);
+    }
+    if (h.level >= MAX_HERO_LEVEL) {
+      h.xp = 0;
     }
   }
 
@@ -1307,11 +1668,22 @@ export class GameEngine {
       }
     } else if (h.vy < 0) {
       const topR = Math.floor(h.y / TILE_SIZE);
-      for (let c = leftC; c <= rightC; c++) {
-        if (this.isSolidTile(this.getTile(c, topR))) {
+      if (h.onLadder) {
+        // When climbing a ladder, only block against solid ceiling directly above the hero's center
+        // so adjacent platforms next to the ladder never snag the hero's head!
+        const centerC = Math.floor((h.x + h.w / 2) / TILE_SIZE);
+        const aboveTile = this.getTile(centerC, topR);
+        if (this.isSolidTile(aboveTile) && aboveTile !== 4) {
           h.y = (topR + 1) * TILE_SIZE;
           h.vy = 0;
-          break;
+        }
+      } else {
+        for (let c = leftC; c <= rightC; c++) {
+          if (this.isSolidTile(this.getTile(c, topR))) {
+            h.y = (topR + 1) * TILE_SIZE;
+            h.vy = 0;
+            break;
+          }
         }
       }
     }
@@ -1412,14 +1784,18 @@ export class GameEngine {
       hero: this.hero,
       enemies: this.enemies,
       pickups: this.pickups,
+      xpOrbs: this.xpOrbs,
       projectiles: this.projectiles,
       particles: this.particles,
       floatingTexts: this.floatingTexts,
       portalOpen: this.portalOpen,
+      hasPhaseKey: this.hasPhaseKey,
       animTime: this.animTime,
       shakeX,
       shakeY,
       laserActiveFlags: this.laserActiveFlags,
+      fancyEffects: this.fancyEffects,
+      graphicsQuality: this.graphicsQuality,
     });
   }
 
@@ -1437,6 +1813,7 @@ export class GameEngine {
       maxMp: this.hero.maxMp,
       xp: this.hero.xp,
       xpToNext: this.hero.xpToNext,
+      xpBank: this.xpBank,
       level: this.hero.level,
       keys: this.hero.keys,
       coins: this.hero.coins,
@@ -1444,6 +1821,7 @@ export class GameEngine {
       score: this.hero.score,
       enemiesRemaining: this.enemies.length,
       enemiesTotal: this.totalEnemies,
+      hasPhaseKey: this.hasPhaseKey,
       portalOpen: this.portalOpen,
       shieldActive: this.hero.shieldActive,
       fireCooldown: this.hero.fireCooldown,

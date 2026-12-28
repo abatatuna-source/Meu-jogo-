@@ -249,6 +249,18 @@ export interface FloatingText {
   scale?: number;
 }
 
+export interface XpOrb {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  value: number;
+  age: number;
+  phase: number;
+  isBossOrb?: boolean;
+}
+
 export interface HudSnapshot {
   phaseId: number;
   phaseName: string;
@@ -261,6 +273,7 @@ export interface HudSnapshot {
   maxMp: number;
   xp: number;
   xpToNext: number;
+  xpBank: number;
   level: number;
   keys: number;
   coins: number;
@@ -268,6 +281,7 @@ export interface HudSnapshot {
   score: number;
   enemiesRemaining: number;
   enemiesTotal: number;
+  hasPhaseKey: boolean;
   portalOpen: boolean;
   shieldActive: boolean;
   fireCooldown: number;
@@ -282,16 +296,95 @@ export interface HudSnapshot {
   levelUpFlash: number;
 }
 
+export type ControlStyle = 'joystick' | 'arrows';
+
+export type GraphicsQuality = 'basico' | 'bonito' | 'vibrante';
+
+export type UpgradeKey = 'hp' | 'mp' | 'speed' | 'shield' | 'cooldown';
+
+export interface HeroUpgrades {
+  hp: number;       // 0..150 (+1 Max HP per level)
+  mp: number;       // 0..150 (+2 Max MP per level)
+  speed: number;    // 0..150 (+0.45% move speed per level)
+  shield: number;   // 0..150 (+shield duration & lower block MP cost)
+  cooldown: number; // 0..150 (-0.45% cooldown per level)
+}
+
+export const MAX_HERO_LEVEL = 1500;
+export const MAX_STAT_LEVEL = 150;
+
+export function getXpForNextLevel(level: number): number {
+  const safe = Math.max(1, Math.min(MAX_HERO_LEVEL, Math.floor(level)));
+  return Math.round(50 + safe * 1.2);
+}
+
+export function getUpgradeCost(currentStatLevel: number): number {
+  const safe = Math.max(0, Math.min(MAX_STAT_LEVEL, Math.floor(currentStatLevel)));
+  return 20 + safe * 8;
+}
+
+export function getDerivedHeroStats(upgrades: HeroUpgrades) {
+  const hpLvl = Math.max(0, Math.min(MAX_STAT_LEVEL, upgrades.hp || 0));
+  const mpLvl = Math.max(0, Math.min(MAX_STAT_LEVEL, upgrades.mp || 0));
+  const spdLvl = Math.max(0, Math.min(MAX_STAT_LEVEL, upgrades.speed || 0));
+  const shdLvl = Math.max(0, Math.min(MAX_STAT_LEVEL, upgrades.shield || 0));
+  const cdLvl = Math.max(0, Math.min(MAX_STAT_LEVEL, upgrades.cooldown || 0));
+
+  return {
+    maxHp: 25 + hpLvl,
+    maxMp: 100 + mpLvl * 2,
+    mpRegenPerSec: 6.5 + mpLvl * 0.08,
+    speedMult: 1 + spdLvl * 0.0045,
+    shieldInvulnSec: 0.25 + shdLvl * 0.012,
+    shieldMpCost: Math.max(1, Math.round(5 * Math.max(0.2, 1 - shdLvl * 0.0055))),
+    cooldownMult: Math.max(0.32, 1 - cdLvl * 0.0045),
+  };
+}
+
+/**
+ * Damage scales gently with the player's upgraded attributes (0..750 total levels),
+ * staying cleanly capped at 5.5 max depending on the chosen power.
+ */
+export function getHeroDamageStats(upgrades: HeroUpgrades) {
+  const total =
+    Math.min(MAX_STAT_LEVEL, Math.max(0, upgrades.hp || 0)) +
+    Math.min(MAX_STAT_LEVEL, Math.max(0, upgrades.mp || 0)) +
+    Math.min(MAX_STAT_LEVEL, Math.max(0, upgrades.speed || 0)) +
+    Math.min(MAX_STAT_LEVEL, Math.max(0, upgrades.shield || 0)) +
+    Math.min(MAX_STAT_LEVEL, Math.max(0, upgrades.cooldown || 0));
+  const ratio = total / (MAX_STAT_LEVEL * 5); // 0..1
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+
+  return {
+    sword: Math.min(5.5, round1(4.5 + ratio * 1.0)),
+    fire: Math.min(5.5, round1(5.0 + ratio * 0.5)),
+    ice: Math.min(5.0, round1(4.0 + ratio * 1.0)),
+  };
+}
+
 export interface SaveData {
   unlockedPhase: number;
   completedPhases: number[];
   bestScore: number;
   totalGems: number;
   heroLevel: number;
+  heroXp: number;
+  xpBank: number;
+  upgrades: HeroUpgrades;
   difficulty: Difficulty;
   soundEnabled: boolean;
   musicEnabled: boolean;
+  musicVolume: number; // 0..100
+  sfxVolume: number;   // 0..100
   showTouchControls: boolean;
+  controlStyle: ControlStyle;
+  buttonScale: number;   // 50..130 (%)
+  buttonOpacity: number; // 20..100 (%)
+  swapHands: boolean;
+  showStory: boolean;
+  fancyEffects: boolean;
+  graphicsQuality: GraphicsQuality;
+  autoSave: boolean;
   phaseBestScores: Record<number, number>;
 }
 

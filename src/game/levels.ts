@@ -74,13 +74,18 @@ export const LEVELS: LevelDef[] = [
       { type: 'chest', tx: 35, ty: 10 },
     ],
     props: [
+      { type: 'banner', tx: 16, ty: 12, h: 2 },
+      { type: 'banner', tx: 16, ty: 1, h: 2 },
       { type: 'vine', tx: 25, ty: 1, h: 3 },
       { type: 'vine', tx: 6, ty: 1, h: 4 },
       { type: 'vine', tx: 35, ty: 1, h: 2 },
       { type: 'mushroom', tx: 29, ty: 10 },
       { type: 'mushroom', tx: 23, ty: 18 },
       { type: 'mushroom', tx: 13, ty: 18 },
+      { type: 'crate', tx: 35, ty: 18 },
       { type: 'torch', tx: 2, ty: 17 },
+      { type: 'torch', tx: 11, ty: 17 },
+      { type: 'torch', tx: 14, ty: 9 },
       { type: 'torch', tx: 36, ty: 17 },
     ],
   },
@@ -139,6 +144,7 @@ export const LEVELS: LevelDef[] = [
       { type: 'gem_green', tx: 24, ty: 12 },
       { type: 'coin', tx: 8, ty: 18 },
       { type: 'heart', tx: 12, ty: 18 },
+      { type: 'key', tx: 10, ty: 4 },
       { type: 'chest', tx: 32, ty: 8 },
     ],
     props: [
@@ -267,6 +273,7 @@ export const LEVELS: LevelDef[] = [
       { type: 'heart', tx: 11, ty: 13 },
       { type: 'mana', tx: 33, ty: 11 },
       { type: 'gem_red', tx: 36, ty: 4 },
+      { type: 'key', tx: 12, ty: 13 },
       { type: 'chest', tx: 2, ty: 3 },
     ],
     props: [
@@ -399,6 +406,7 @@ export const LEVELS: LevelDef[] = [
       { type: 'scroll', tx: 21, ty: 18 },
       { type: 'gem_blue', tx: 31, ty: 18 },
       { type: 'heart', tx: 15, ty: 14 },
+      { type: 'key', tx: 6, ty: 7 },
       { type: 'chest', tx: 36, ty: 14 },
     ],
     props: [
@@ -466,6 +474,7 @@ export const LEVELS: LevelDef[] = [
       { type: 'heart', tx: 11, ty: 13 },
       { type: 'gem_blue', tx: 31, ty: 18 },
       { type: 'gem_green', tx: 34, ty: 18 },
+      { type: 'key', tx: 10, ty: 8 },
       { type: 'chest', tx: 36, ty: 18 },
     ],
     props: [
@@ -535,6 +544,7 @@ export const LEVELS: LevelDef[] = [
       { type: 'gem_blue', tx: 12, ty: 6 },
       { type: 'gem_green', tx: 27, ty: 4 },
       { type: 'gem_red', tx: 35, ty: 14 },
+      { type: 'key', tx: 13, ty: 6 },
       { type: 'chest', tx: 4, ty: 9 },
     ],
     props: [
@@ -665,6 +675,7 @@ export const LEVELS: LevelDef[] = [
       { type: 'star', tx: 20, ty: 9 },
       { type: 'gem_red', tx: 11, ty: 14 },
       { type: 'gem_blue', tx: 28, ty: 14 },
+      { type: 'key', tx: 35, ty: 18 },
     ],
     props: [
       { type: 'banner', tx: 13, ty: 5, h: 4 },
